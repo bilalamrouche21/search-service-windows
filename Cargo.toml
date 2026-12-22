@@ -1,0 +1,76 @@
+[package]
+name = "rust-search-engine"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Lightweight Windows background file-search engine"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "rust_search_engine"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rust-search-engine"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+# bincode 3.0.0 on crates.io is an intentional compile_error tombstone; 2.0.1 is
+# the latest usable release. The "serde" feature enables serde-based encoding.
+bincode = { version = "2.0.1", features = ["serde"] }
+clap = { version = "4.6", features = ["derive"] }
+notify = "8.2"
+parking_lot = "0.13"
+rayon = "1.12"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+toml = "0.9"
+tokio = { version = "1.55", features = [
+    "rt-multi-thread",
+    "net",
+    "sync",
+    "io-util",
+    "macros",
+    "time",
+    "signal",
+] }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+walkdir = "3.1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-service = "0.8.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
