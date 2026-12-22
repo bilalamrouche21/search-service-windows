@@ -9,6 +9,7 @@ compile_error!(
     "rust-search-engine currently targets Windows only (Named Pipes + Windows Service)."
 );
 
+pub mod compare;
 pub mod config;
 pub mod engine;
 pub mod hotkey;

@@ -210,23 +210,29 @@ rust-search-engine/
     ├── install.rs              # SCM install/recovery/control
     ├── service.rs              # RustSearchService host
     ├── memory.rs
+    ├── metrics.rs              # Loop-rate counters (USN/watcher/IPC)
+    ├── compare.rs              # Efficiency comparison vs simulated legacy Windows Search index + tests
     ├── hotkey.rs               # Win+S state machine, WH_KEYBOARD_LL hook, shell-surface dismissal, HKCU autostart
     ├── popup.rs                # Popup model, keyboard/result rendering, IPC client, dismissal predicates
     ├── searchapp.rs            # Reversible SearchApp suppression + state backups + recovery
     ├── wsearch.rs              # Reversible WSearch disable/enable
     ├── setup.rs                # setup-replace / uninstall-replace / verify-setup orchestration + tests
+    ├── installer/              # Self-contained Rust installer crate + build-installer.ps1
     └── bin/
         ├── rse-hotkey.rs       # Win+S interception daemon
-        └── rse-search-popup.rs # Raw Win32/GDI search popup
+        ├── rse-search-popup.rs # Raw Win32/GDI search popup
+        └── rse-compare.rs      # Efficiency benchmark CLI (new engine vs legacy simulation)
 ```
 
 ## Binaries and CLI
 
 ```powershell
 cargo build --release
-# target\release\rust-search-engine.exe   (~2.8 MB)
-# target\release\rse-hotkey.exe           (~0.25 MB)
-# target\release\rse-search-popup.exe     (~0.73 MB)
+# target\release\rust-search-engine.exe   (~2.9 MB)
+# target\release\rse-hotkey.exe           (~0.36 MB)
+# target\release\rse-search-popup.exe     (~0.84 MB)
+# target\release\rse-compare.exe          (~0.49 MB)
+# dist\RustSearchEngine-Setup.exe         (~4.3 MB, self-contained installer)
 ```
 
 ### Replacement and setup commands
@@ -325,6 +331,71 @@ suffix + ~2 B varint code + ~4.5 B amortized directory metadata/paths ≈
 | 1.0M | ~20.2 MB | **~29.8 MB** (target < 35 MB) |
 | 1.5M | ~30.7 MB | **~39.7 MB** (target < 50 MB) |
 | 2.0M | ~41.2 MB | ~49.6 MB |
+
+## Efficiency comparison vs legacy Windows Search (simulation benchmark)
+
+`rse-compare` builds the real compressed Rust index and a **simulated legacy
+Windows Search-style in-memory index** from the exact same files: the legacy
+model stores one full-path `String` and one lowercased file-name `String` per
+file (flat uncompressed cache) and matches with a lowercase `contains` scan.
+The old `WSearch` service is intentionally kept disabled by `setup-replace`
+and protected Windows Search processes could not be measured non-elevated, so
+this is a reproducible **simulation/test** comparison rather than a live
+SearchIndexer benchmark. The observed old `SearchApp.exe` UI working set
+(104.56 MB before suppression on this machine) is included separately below.
+
+**Run it:**
+
+```powershell
+cargo build --release --bin rse-compare
+.\target\release\rse-compare.exe --root "C:\Users\soumia" --iterations 5
+```
+
+**Measured on Windows 10 19045 x64, release build, root `C:\Users\soumia`,
+590,208 files (warm cache second run; cold first scan was 56.94 s):**
+
+| Metric | Legacy Windows Search simulation | New Rust engine | Efficiency achieved |
+| --- | ---: | ---: | ---: |
+| Files indexed | 590,208 | 590,208 | same corpus |
+| Index memory | **132.17 MB** (234 B/file) | **11.68 MB** (20 B/file) | **91.2% less**, **11.32× smaller** |
+| Text stored | 84.17 MB (full path + lower name per file) | 8.62 MB pools from 74.01 MB raw full paths | **88.3% smaller** than raw full paths |
+| Index build | 2.17 s model build from already-known paths (no disk traversal) | **16.81 s** full directory walk scan | legacy excludes disk scan; not directly comparable |
+| Search results | matches all counts on all 6 queries | matches all counts on all 6 queries | **100% agreement** (540, 131, 2,067, 8,657, 744, 60 hits) |
+| Query latency (6 queries, limit 50, median of 5 runs) | 20.6 ms/query (123.43 ms total) | 45.7 ms/query (273.90 ms total) | legacy flat-string scan ~2.2× faster; new stays **< 49 ms/query** at 11.3× less memory |
+
+Per-query latency (new / legacy, ms):
+
+| Query | Hits | New | Legacy |
+| --- | ---: | ---: | ---: |
+| `report` | 540 | 44.10 | 20.77 |
+| `chrome` | 131 | 44.56 | 20.58 |
+| `pdf` | 2,067 | 48.18 | 20.11 |
+| `config` | 8,657 | 44.68 | 20.15 |
+| `setup` | 744 | 46.91 | 20.97 |
+| `notes` | 60 | 45.48 | 20.85 |
+
+Interpretation: the new engine trades ~2.2× query latency (still under 50 ms
+for ~590k files) for **~11.3× lower index memory** and roughly **9× smaller
+raw text storage** through front-coding; results are identical. The legacy
+simulation is an in-memory flat string scan, which is a best case for legacy
+speed and a deliberate upper-bound comparison for our lazy front-coded decode.
+
+**Comparison with the old Windows Search UI (observed, not simulated):**
+
+| Component | Old Windows Search (this machine before replacement) | New Rust stack (measured) | Efficiency |
+| --- | ---: | ---: | ---: |
+| Search UI process | `SearchApp.exe` **104.56 MB** working set (observed via `verify-setup` before suppression) | `rse-search-popup.exe` **10.2–13.6 MB** (idle/results) | **~7.7–10.3× smaller** (~87–90% less) |
+| Search backend index | Legacy model **132.17 MB** for 590k files | Rust index **11.68 MB** (service WS ~26–32 MB) | **~11.3× smaller index** (~91% less) |
+| Full-stack memory (model) | ~236.7 MB (104.56 MB UI + 132.17 MB simulated backend) | ~40–51 MB (service 26–32 + popup 10.2–13.6 + hotkey 4.3–5.0) | **~4.7–5.8× smaller** (~79–83% less) |
+| Idle CPU | not measured live (WSearch kept disabled) | **near 0%** (<1% of one core; USN read blocks in kernel) | — |
+| Installer/dependencies | Windows Search built into Windows | self-contained installer, static CRT, no VC++ redistributable needed | — |
+
+The full-stack row is a model (observed Windows Search UI + simulated legacy
+backend) because `SearchIndexer.exe` memory is inaccessible without elevation
+and `Windows.edb` is ACL-protected; it is not a claim of a live Windows Search
+lab benchmark. Unit tests in `src/compare.rs` verify that the legacy simulation
+and the new index return identical results on substring/prefix/case-insensitive
+queries and that the compressed index uses less memory.
 
 ## Win+S without the Start menu
 
