@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-msvc]
+# Statically link the MSVC C runtime so release binaries (and the installer)
+# run on clean Windows 10/11 machines without the VC++ Redistributable.
+rustflags = ["-C", "target-feature=+crt-static"]

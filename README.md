@@ -10,6 +10,58 @@ installs/verifies/removes the whole stack.
 one-shot setup.** Existing service/indexer behavior from Milestones 1–4 is
 preserved; protocol v3 is unchanged.
 
+## One-File Windows Installer
+
+`dist\RustSearchEngine-Setup.exe` is a self-contained Windows 10/11 x64
+installer (also attached to the GitHub release). It embeds
+`rust-search-engine.exe`, `rse-hotkey.exe`, and `rse-search-popup.exe` built
+with statically linked MSVC CRT (`+crt-static`), so it does not require the
+VC++ Redistributable on a clean computer.
+
+```powershell
+# Normal install: right-click -> Run as administrator, or:
+.\dist\RustSearchEngine-Setup.exe
+
+# Optional arguments
+.\dist\RustSearchEngine-Setup.exe --root "C:\Users\me"   # index root (default: current profile)
+.\dist\RustSearchEngine-Setup.exe --install-dir "D:\Apps\RustSearchEngine"
+.\dist\RustSearchEngine-Setup.exe --no-pause              # unattended-friendly
+.\dist\RustSearchEngine-Setup.exe --uninstall             # reverse setup-replace + remove files
+.\dist\RustSearchEngine-Setup.exe --extract <dir>         # extract payload only (no elevation)
+```
+
+What the installer does:
+
+1. Requests Administrator rights via UAC (`ShellExecuteW("runas")`); use an
+   account that is a member of Administrators (the HKCU Run entry and index
+   root belong to the account that approves UAC).
+2. Stops any existing Rust Search Engine service/helpers so an upgrade can
+   replace the binaries, then copies all three executables to
+   `%ProgramFiles%\RustSearchEngine`.
+3. Runs `rust-search-engine.exe setup-replace` from the installed directory:
+   install service (Automatic + recovery, started) → suppress `SearchApp.exe`
+   (rename + exact ACL/state backup) → disable `WSearch` (recorded state) →
+   register `RustSearchEngineHotkey` in HKCU Run.
+4. Launches `rse-hotkey.exe` for the current session (through the desktop
+   shell so it runs with the normal user token) and starts `verify-setup` once
+   all automated checks pass (waits up to 240 s for the initial index).
+5. Prints the verification checklist and manual Win+S check instructions.
+
+`--uninstall` runs `uninstall-replace` (restores WSearch and `SearchApp.exe`,
+removes the service and hotkey autostart) and removes the install directory;
+`%PROGRAMDATA%\RustSearchEngine` logs/config/backups are kept for safety.
+
+**Build the installer from source:**
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
+# Output: dist\RustSearchEngine-Setup.exe
+```
+
+The script builds the three release payload binaries, copies them to
+`installer\payload`, builds `installer\Cargo.toml` (standalone Rust installer
+crate), and writes `dist\RustSearchEngine-Setup.exe`.
+
 ## Quick Start (run once, elevated)
 
 Open **PowerShell as Administrator** in the repository root after
